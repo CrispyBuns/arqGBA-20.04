@@ -1,0 +1,85 @@
+name: Build arqGBA (Ubuntu 20.04 ARM64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '.github/workflows/build-arm64.yml'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Cortex-A53 Libretro core
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: ubuntu:20.04
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            binutils \
+            ca-certificates \
+            cmake \
+            git \
+            ninja-build \
+            zip \
+            zlib1g-dev
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Checkout source and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Confirm ARM64 build environment
+        run: |
+          uname -m
+          test "$(uname -m)" = "aarch64"
+          gcc --version
+          cmake --version
+
+      - name: Configure arqGBA
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="-mcpu=cortex-a53 -O3 -ffast-math" \
+            -DCMAKE_CXX_FLAGS="-mcpu=cortex-a53 -O3 -ffast-math" \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+            -DARQ_GBA_JIT=ON
+
+      - name: Build Libretro core
+        run: cmake --build build --target arq_gba_libretro --parallel "$(nproc)"
+
+      - name: Verify and package core
+        run: |
+          test -s build/arq_gba_libretro.so
+          readelf -h build/arq_gba_libretro.so | grep -E 'Class:|Machine:'
+          readelf -h build/arq_gba_libretro.so | grep -q 'AArch64'
+          test -s libretro/arq_gba_libretro.info
+
+          mkdir -p package
+          cp build/arq_gba_libretro.so package/
+          cp libretro/arq_gba_libretro.info package/
+          cp LICENSE package/
+          cp -r LICENSES package/ 2>/dev/null || true
+          cd package
+          zip -9 -r ../arqGBA-RG35XX-H-ARM64.zip .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arqGBA-RG35XX-H-ARM64
+          path: arqGBA-RG35XX-H-ARM64.zip
+          if-no-files-found: error
+          retention-days: 30
